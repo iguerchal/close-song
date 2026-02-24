@@ -1,0 +1,31 @@
+@import "tailwindcss";
+
+@theme {
+  --color-primary: #8c2bee;
+  --color-accent: #00f2ff;
+  --color-background-light: #f7f6f8;
+  --color-background-dark: #0a0510;
+  --font-display: "Inter", sans-serif;
+}
+
+@layer utilities {
+  .glassmorphism {
+    background: rgba(255, 255, 255, 0.03);
+    backdrop-filter: blur(12px);
+    -webkit-backdrop-filter: blur(12px);
+    border: 1px solid rgba(255, 255, 255, 0.1);
+  }
+  .neon-glow {
+    box-shadow: 0 0 15px rgba(140, 43, 238, 0.4);
+  }
+  .neon-border {
+    border: 1px solid rgba(140, 43, 238, 0.5);
+  }
+  .bg-space-gradient {
+    background: radial-gradient(circle at 50% 0%, #1a1033 0%, #0a0510 100%);
+  }
+}
+
+body {
+  min-height: max(884px, 100dvh);
+}
