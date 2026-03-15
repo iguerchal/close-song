@@ -1,6 +1,80 @@
+"use client";
+
+import { useState, useRef, useEffect } from "react";
+import FilterPanel from "./FilterPanel";
+import { useSearchStore } from "../store/searchStore";
+
 export default function Home() {
+  const { searchQuery, setSearchQuery, analyze, recommendations, isLoading, seedTrack } = useSearchStore();
+
+  const [playingTrackId, setPlayingTrackId] = useState<string | null>(null);
+  const audioRef = useRef<HTMLAudioElement | null>(null);
+
+  const [suggestions, setSuggestions] = useState<any[]>([]);
+  const [showSuggestions, setShowSuggestions] = useState(false);
+  const [isFetchingSuggestions, setIsFetchingSuggestions] = useState(false);
+  const containerRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    function handleClickOutside(event: MouseEvent) {
+      if (containerRef.current && !containerRef.current.contains(event.target as Node)) {
+        setShowSuggestions(false);
+      }
+    }
+    document.addEventListener("mousedown", handleClickOutside);
+    return () => document.removeEventListener("mousedown", handleClickOutside);
+  }, []);
+
+  useEffect(() => {
+    const fetchSuggestions = async () => {
+      if (!searchQuery || searchQuery.trim().length === 0) {
+        setSuggestions([]);
+        return;
+      }
+      setIsFetchingSuggestions(true);
+      try {
+        const res = await fetch(`/api/deezer-search?q=${encodeURIComponent(searchQuery)}`);
+        if (res.ok) {
+          const { tracks } = await res.json();
+          setSuggestions(tracks || []);
+        }
+      } catch (error) {
+        console.error("Failed to fetch suggestions", error);
+      } finally {
+        setIsFetchingSuggestions(false);
+      }
+    };
+
+    const timeoutId = setTimeout(fetchSuggestions, 300);
+    return () => clearTimeout(timeoutId);
+  }, [searchQuery]);
+
+  const handlePlayPreview = (trackId: string, previewUrl: string | undefined) => {
+    if (!previewUrl) {
+      console.warn("No preview available for this track");
+      return;
+    }
+
+    if (playingTrackId === trackId) {
+      // Toggle off
+      audioRef.current?.pause();
+      setPlayingTrackId(null);
+    } else {
+      // Toggle on
+      if (audioRef.current) {
+        audioRef.current.pause();
+      }
+      const newAudio = new Audio(previewUrl);
+      newAudio.play().catch(e => console.error("Audio play blocked", e));
+      newAudio.addEventListener('ended', () => setPlayingTrackId(null));
+      audioRef.current = newAudio;
+      setPlayingTrackId(trackId);
+    }
+  };
+
+
   return (
-    <div className="relative flex h-full w-full flex-col bg-space-gradient overflow-x-hidden pb-24">
+    <div className="relative flex min-h-screen w-full flex-col bg-space-gradient overflow-x-hidden pb-24">
       {/* Header */}
       <header className="sticky top-0 z-50 px-4 py-4 glassmorphism flex items-center justify-between">
         <div className="flex items-center gap-2">
@@ -22,174 +96,193 @@ export default function Home() {
 
       {/* Hero Section */}
       <section className="px-4 py-8 flex flex-col items-center">
-        <div className="w-full max-w-md relative group">
+        <div ref={containerRef} className="w-full max-w-md relative group z-40">
           <div className="absolute -inset-1 bg-gradient-to-r from-primary to-accent rounded-xl blur opacity-25 group-hover:opacity-50 transition duration-1000 group-hover:duration-200"></div>
           <div className="relative flex items-center bg-[#1a1122] rounded-xl border border-white/10 p-1.5 focus-within:neon-border">
             <span className="material-symbols-outlined text-slate-400 ml-3">search</span>
-            <input className="w-full bg-transparent border-none outline-none focus:ring-0 text-white placeholder-slate-500 py-3 px-3" placeholder="Enter a song name or URL" type="text" />
-            <button className="bg-primary hover:bg-primary/90 text-white px-5 py-2.5 rounded-lg font-bold text-sm transition-all flex items-center gap-2 shrink-0">
-              <span>Analyze</span>
-              <span className="material-symbols-outlined text-sm">auto_awesome</span>
+            <input
+              className="w-full bg-transparent border-none outline-none focus:ring-0 text-white placeholder-slate-500 py-3 px-3"
+              placeholder="Enter a song name or artist..."
+              type="text"
+              value={searchQuery}
+              onChange={(e) => {
+                setSearchQuery(e.target.value);
+                setShowSuggestions(true);
+              }}
+              onFocus={() => setShowSuggestions(true)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  setShowSuggestions(false);
+                  analyze();
+                }
+              }}
+            />
+            <button
+              onClick={() => {
+                setShowSuggestions(false);
+                analyze();
+              }}
+              disabled={isLoading || !searchQuery}
+              className="bg-primary hover:bg-primary/90 disabled:opacity-50 text-white px-5 py-2.5 rounded-lg font-bold text-sm transition-all flex items-center gap-2 shrink-0"
+            >
+              <span>{isLoading ? "Analyzing..." : "Analyze"}</span>
+              <span className="material-symbols-outlined text-sm">{isLoading ? "hourglass_empty" : "auto_awesome"}</span>
             </button>
           </div>
+
+          {/* Autocomplete Suggestions */}
+          {showSuggestions && searchQuery.length > 0 && (
+            <div className="absolute top-full left-0 right-0 mt-2 bg-[#1a1122]/95 backdrop-blur-md rounded-xl border border-white/10 shadow-2xl overflow-hidden">
+              {isFetchingSuggestions && suggestions.length === 0 ? (
+                <div className="p-4 text-center text-slate-400 text-sm flex items-center justify-center gap-2">
+                  <span className="material-symbols-outlined animate-spin text-sm">cycle</span>
+                  Searching...
+                </div>
+              ) : suggestions.length > 0 ? (
+                <ul className="max-h-72 overflow-y-auto custom-scrollbar">
+                  {suggestions.map((track) => (
+                    <li
+                      key={track.id}
+                      className="flex items-center gap-3 p-3 hover:bg-white/5 cursor-pointer transition-colors border-b border-white/5 last:border-none"
+                      onClick={() => {
+                        setSearchQuery(`${track.name} - ${track.artists[0]?.name}`);
+                        setShowSuggestions(false);
+                        analyze(track);
+                      }}
+                    >
+                      <img src={track.album?.images?.[0]?.url || "https://placehold.co/40"} alt={track.name} className="w-10 h-10 rounded-md object-cover flex-shrink-0" />
+                      <div className="flex flex-col overflow-hidden">
+                        <span className="text-white text-sm font-medium truncate">{track.name}</span>
+                        <span className="text-slate-400 text-xs truncate">{track.artists?.[0]?.name}</span>
+                      </div>
+                    </li>
+                  ))}
+                </ul>
+              ) : (
+                <div className="p-4 text-center text-slate-500 text-sm">No track found</div>
+              )}
+            </div>
+          )}
         </div>
       </section>
 
       {/* AI Parameters */}
-      <section className="px-4 mb-8">
-        <div className="glassmorphism p-5 rounded-xl">
-          <div className="flex items-center justify-between mb-4">
-            <h3 className="text-lg font-bold text-white flex items-center gap-2">
-              <span className="material-symbols-outlined text-primary">tune</span>
-              AI Parameters
-            </h3>
-            <div className="text-[10px] uppercase tracking-widest text-slate-400 font-bold">Similarity Engine v4.2</div>
-          </div>
-          <div className="flex flex-wrap gap-2 mb-6">
-            <button className="px-4 py-2 rounded-full bg-primary text-white text-xs font-semibold flex items-center gap-2">
-              Same Genre <span className="material-symbols-outlined text-xs">check</span>
-            </button>
-            <button className="px-4 py-2 rounded-full bg-white/5 border border-white/10 text-slate-300 text-xs font-semibold flex items-center gap-2 hover:bg-white/10 transition">
-              Same BPM
-            </button>
-            <button className="px-4 py-2 rounded-full bg-primary/20 border border-primary/30 text-primary text-xs font-semibold flex items-center gap-2">
-              Same Energy <span className="material-symbols-outlined text-xs">bolt</span>
-            </button>
-            <button className="px-4 py-2 rounded-full bg-white/5 border border-white/10 text-slate-300 text-xs font-semibold flex items-center gap-2 hover:bg-white/10 transition">
-              Vocals Only
-            </button>
-          </div>
-          <div className="flex items-center justify-between bg-white/5 rounded-lg p-3">
-            <div className="space-y-1">
-              <div className="text-xs text-slate-400 font-medium">Similarity Match</div>
-              <div className="text-2xl font-bold text-white">98.4<span className="text-sm text-primary ml-1">%</span></div>
-            </div>
-            <div className="relative w-16 h-16 flex items-center justify-center">
-              <span className="material-symbols-outlined text-accent text-4xl opacity-50 absolute">radar</span>
-              <div className="w-full h-full border-2 border-accent/20 rounded-full animate-pulse"></div>
-            </div>
-          </div>
-        </div>
-      </section>
+      <FilterPanel />
 
       {/* Results Grid */}
       <section className="px-4 space-y-4">
+        {seedTrack && !isLoading && (
+          <>
+            <h2 className="text-sm font-bold text-slate-400 uppercase tracking-widest px-1">Selected Track</h2>
+            <div className="glassmorphism rounded-xl overflow-hidden p-4 group border border-primary/30 relative">
+              <div className="absolute inset-0 bg-primary/5"></div>
+              <div className="relative flex gap-4">
+                <div
+                  className="relative h-24 w-24 shrink-0 rounded-lg overflow-hidden group-hover:scale-105 transition-transform duration-300 cursor-pointer group"
+                  onClick={() => handlePlayPreview(seedTrack.id, seedTrack.preview)}
+                >
+                  {/* Using deezer track album structure we mapped */}
+                  <img className="w-full h-full object-cover" alt="Album art" src={seedTrack.album?.images?.[0]?.url || "https://placehold.co/100"} />
+                  <div className={`absolute inset-0 bg-black/40 flex items-center justify-center transition-opacity ${playingTrackId === seedTrack.id ? "opacity-100" : "opacity-0 group-hover:opacity-100"}`}>
+                    <span className={`material-symbols-outlined text-white text-4xl shadow-lg ${playingTrackId === seedTrack.id ? "animate-pulse text-primary" : ""}`}>
+                      {playingTrackId === seedTrack.id ? "pause_circle" : "play_circle"}
+                    </span>
+                  </div>
+                </div>
+                <div className="flex flex-col justify-center overflow-hidden">
+                  <h4
+                    className="text-white font-bold truncate cursor-pointer hover:underline hover:text-primary transition-colors"
+                    onClick={() => {
+                      window.open(seedTrack.deezer_link || `https://www.deezer.com/search/${encodeURIComponent(seedTrack.name + " " + seedTrack.artists?.[0]?.name)}`, '_blank');
+                    }}
+                    title="Ouvrir le titre complet dans une nouvelle fenêtre"
+                  >
+                    {seedTrack.name}
+                  </h4>
+                  <p className="text-slate-400 text-sm truncate mb-2">{seedTrack.artists?.[0]?.name}</p>
+                  <div className="bg-white/10 border border-white/20 rounded-lg px-2 py-1 flex items-center gap-1.5 w-fit">
+                    <span className="material-symbols-outlined text-[14px] text-white">album</span>
+                    <span className="text-[10px] font-medium text-slate-300 line-clamp-1">Base Song</span>
+                  </div>
+                </div>
+              </div>
+            </div>
+            <div className="h-px w-full bg-gradient-to-r from-transparent via-white/10 to-transparent my-4"></div>
+          </>
+        )}
+
         <h2 className="text-sm font-bold text-slate-400 uppercase tracking-widest px-1">Top Discoveries</h2>
 
-        {/* Music Card 1 */}
-        <div className="glassmorphism rounded-xl overflow-hidden p-4 group">
-          <div className="flex gap-4">
-            <div className="relative h-24 w-24 shrink-0 rounded-lg overflow-hidden group-hover:scale-105 transition-transform duration-300">
-              <img className="w-full h-full object-cover" alt="Album art showing neon waves" src="https://lh3.googleusercontent.com/aida-public/AB6AXuDfi0jfa_CGeUEdFw6vZPfsacDvwNIqo-sQzWrrz3woTt4CWgxQ9QxwoYgNzhEH91d5XqvTavnjwS6YMk5d1NzCkkdWSl7wpPWWQByganc3BkrErfHZ7OvctiovJ-NAS_MX-yvSHfajmHST7KA7KzJwtSNqqAjcKZz2eFGfefzJGudpGeR3dj3AC9xYuDRXBBQlKDP2sijR6vmsC8f21GKUynj8rITNEdkkaTp58HewXCdMqkJz2bq2DfciFfSGfqHUn74XtLiBLyc" />
-              <div className="absolute inset-0 bg-black/40 flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity">
-                <span className="material-symbols-outlined text-white text-4xl">play_circle</span>
+        {recommendations.length === 0 && !isLoading && (
+          <div className="text-center text-slate-400 py-8">
+            <span className="material-symbols-outlined text-4xl mb-2 opacity-50">music_note</span>
+            <p className="text-sm">Enter a song to get AI recommendations</p>
+          </div>
+        )}
+
+        {recommendations.map((rec, idx) => (
+          <div key={idx} className="glassmorphism rounded-xl overflow-hidden p-4 group">
+            <div className="flex gap-4">
+              <div
+                className="relative h-24 w-24 shrink-0 rounded-lg overflow-hidden flex-none group-hover:scale-105 transition-transform duration-300 cursor-pointer group"
+                onClick={() => handlePlayPreview(rec.deezerData?.id || rec.title, rec.deezerData?.preview)}
+              >
+                <img className="w-full h-full object-cover" alt="Album art" src={rec.deezerData?.album?.images[0]?.url || "https://placehold.co/100"} />
+                <div className={`absolute inset-0 bg-black/40 flex items-center justify-center transition-opacity ${(playingTrackId === (rec.deezerData?.id || rec.title)) ? "opacity-100" : "opacity-0 group-hover:opacity-100"}`}>
+                  <span className={`material-symbols-outlined text-white text-4xl shadow-lg ${(playingTrackId === (rec.deezerData?.id || rec.title)) ? "animate-pulse text-primary" : ""}`}>
+                    {(playingTrackId === (rec.deezerData?.id || rec.title)) ? "pause_circle" : "play_circle"}
+                  </span>
+                </div>
               </div>
-            </div>
-            <div className="flex flex-col justify-center overflow-hidden">
-              <h4 className="text-white font-bold truncate">Midnight Drive</h4>
-              <p className="text-slate-400 text-sm truncate mb-2">Neon Architect</p>
-              <div className="bg-primary/10 border border-primary/20 rounded-lg px-2 py-1 flex items-center gap-1.5 w-fit">
-                <span className="material-symbols-outlined text-[14px] text-primary">auto_awesome</span>
-                <span className="text-[10px] font-medium text-slate-300">Recommended for 80s synth energy</span>
+              <div className="flex flex-col justify-center overflow-hidden">
+                <h4
+                  className="text-white font-bold truncate cursor-pointer hover:underline hover:text-primary transition-colors"
+                  onClick={() => {
+                    window.open(rec.deezerData?.deezer_link || `https://www.deezer.com/search/${encodeURIComponent(rec.deezerData?.name || rec.title)}`, '_blank');
+                  }}
+                  title="Ouvrir le titre complet dans une nouvelle fenêtre"
+                >
+                  {rec.deezerData?.name || rec.title}
+                </h4>
+                <p className="text-slate-400 text-sm truncate mb-2">{rec.deezerData?.artists?.[0]?.name || rec.artist}</p>
+                <div className="flex gap-2 flex-wrap">
+                  <div className="bg-primary/10 border border-primary/20 rounded-lg px-2 py-1 flex items-center gap-1.5 w-fit">
+                    <span className="material-symbols-outlined text-[14px] text-primary">auto_awesome</span>
+                    <span className="text-[10px] font-medium text-slate-300 line-clamp-2">{rec.reason}</span>
+                  </div>
+                  {rec.matchedFilters && rec.matchedFilters.length > 0 && (
+                    <div className="bg-green-500/10 border border-green-500/30 rounded-lg px-2 py-1 flex items-center gap-1.5 w-fit" title={`Filtres validés: ${rec.matchedFilters.join(', ')}`}>
+                      <span className="material-symbols-outlined text-[12px] text-green-400">task_alt</span>
+                      <span className="text-[10px] font-bold text-green-400">{rec.matchedFilters.length} Critères</span>
+                    </div>
+                  )}
+                </div>
               </div>
             </div>
           </div>
-
-          <div className="mt-4 flex flex-col gap-3">
-            {/* Audio waveform mock */}
-            <div className="h-6 flex items-center gap-1 overflow-hidden">
-              <div className="flex-1 flex items-end gap-[2px] h-full opacity-60">
-                <div className="w-1 bg-accent/40 rounded-full h-[30%]"></div>
-                <div className="w-1 bg-accent/60 rounded-full h-[60%]"></div>
-                <div className="w-1 bg-accent/80 rounded-full h-[90%]"></div>
-                <div className="w-1 bg-accent rounded-full h-[70%]"></div>
-                <div className="w-1 bg-accent/60 rounded-full h-[40%]"></div>
-                <div className="w-1 bg-accent/30 rounded-full h-[80%]"></div>
-                <div className="w-1 bg-accent/70 rounded-full h-[50%]"></div>
-                <div className="w-1 bg-accent rounded-full h-[95%]"></div>
-                <div className="w-1 bg-accent/50 rounded-full h-[40%]"></div>
-                <div className="w-1 bg-accent/40 rounded-full h-[30%]"></div>
-                <div className="w-1 bg-accent/80 rounded-full h-[90%]"></div>
-              </div>
-            </div>
-
-            <div className="flex gap-2">
-              <button className="flex-1 py-2 px-3 rounded-lg bg-[#1DB954]/20 border border-[#1DB954]/40 text-[#1DB954] text-[10px] font-bold uppercase tracking-wider flex items-center justify-center gap-1.5 hover:bg-[#1DB954]/30 transition-colors">
-                Listen on Spotify
-              </button>
-              <button className="flex-1 py-2 px-3 rounded-lg bg-[#ef5464]/20 border border-[#ef5464]/40 text-[#ef5464] text-[10px] font-bold uppercase tracking-wider flex items-center justify-center gap-1.5 hover:bg-[#ef5464]/30 transition-colors">
-                Listen on Deezer
-              </button>
-            </div>
-          </div>
-        </div>
-
-        {/* Music Card 2 */}
-        <div className="glassmorphism rounded-xl overflow-hidden p-4 group">
-          <div className="flex gap-4">
-            <div className="relative h-24 w-24 shrink-0 rounded-lg overflow-hidden group-hover:scale-105 transition-transform duration-300">
-              <img className="w-full h-full object-cover" alt="Album art showing cosmic patterns" src="https://lh3.googleusercontent.com/aida-public/AB6AXuAeYaFBdhOkhyY99lArQGzqTH1K5vUVMOFAL3yl5qk6IPou5Wh8wBQ1mAmSzwoRMTXMmh6g-Sxdwq6WKAZgVgE5rxAjQlFiu_D7J6Hze3N2dRhxj3fUsY3VuqATYXu2f7xKdp-Ua72oFt9sWHtB2Z_X2pRw18xmA0vjxtaG3PsPkNeJJ9JhlaP_KrhqrAlNpgdUBDMrj9g9zK5pbY_owmkaCR_sQoa6d7RGOQFIRSaOG179VQeWBjvzZqx1QKKsq51YBPj0SOdlO0I" />
-              <div className="absolute inset-0 bg-black/40 flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity">
-                <span className="material-symbols-outlined text-white text-4xl">play_circle</span>
-              </div>
-            </div>
-            <div className="flex flex-col justify-center overflow-hidden">
-              <h4 className="text-white font-bold truncate">Star Dust Memories</h4>
-              <p className="text-slate-400 text-sm truncate mb-2">The Galaxy Trio</p>
-              <div className="bg-primary/10 border border-primary/20 rounded-lg px-2 py-1 flex items-center gap-1.5 w-fit">
-                <span className="material-symbols-outlined text-[14px] text-primary">auto_awesome</span>
-                <span className="text-[10px] font-medium text-slate-300">Matches your BPM and Rhythm</span>
-              </div>
-            </div>
-          </div>
-
-          <div className="mt-4 flex flex-col gap-3">
-            <div className="h-6 flex items-center gap-1 overflow-hidden">
-              <div className="flex-1 flex items-end gap-[2px] h-full opacity-60">
-                <div className="w-1 bg-primary/40 rounded-full h-[40%]"></div>
-                <div className="w-1 bg-primary/60 rounded-full h-[70%]"></div>
-                <div className="w-1 bg-primary/80 rounded-full h-[50%]"></div>
-                <div className="w-1 bg-primary rounded-full h-[30%]"></div>
-                <div className="w-1 bg-primary/60 rounded-full h-[80%]"></div>
-                <div className="w-1 bg-primary/30 rounded-full h-[60%]"></div>
-                <div className="w-1 bg-primary/70 rounded-full h-[90%]"></div>
-                <div className="w-1 bg-primary rounded-full h-[40%]"></div>
-                <div className="w-1 bg-primary/50 rounded-full h-[60%]"></div>
-                <div className="w-1 bg-primary/80 rounded-full h-[50%]"></div>
-                <div className="w-1 bg-primary/30 rounded-full h-[80%]"></div>
-              </div>
-            </div>
-
-            <div className="flex gap-2">
-              <button className="flex-1 py-2 px-3 rounded-lg bg-[#1DB954]/20 border border-[#1DB954]/40 text-[#1DB954] text-[10px] font-bold uppercase tracking-wider flex items-center justify-center gap-1.5 hover:bg-[#1DB954]/30 transition-colors">
-                Listen on Spotify
-              </button>
-              <button className="flex-1 py-2 px-3 rounded-lg bg-[#ef5464]/20 border border-[#ef5464]/40 text-[#ef5464] text-[10px] font-bold uppercase tracking-wider flex items-center justify-center gap-1.5 hover:bg-[#ef5464]/30 transition-colors">
-                Listen on Deezer
-              </button>
-            </div>
-          </div>
-        </div>
+        ))}
       </section>
 
       {/* Bottom NavBar */}
-      <nav className="fixed bottom-0 left-0 right-0 glassmorphism border-t border-white/10 px-6 py-3 flex justify-between items-center z-50">
-        <button className="flex flex-col items-center gap-1 text-primary cursor-pointer hover:text-primary transition-colors">
-          <span className="material-symbols-outlined fill-1">explore</span>
-          <span className="text-[10px] font-bold uppercase">Discover</span>
-        </button>
-        <button className="flex flex-col items-center gap-1 text-slate-400 cursor-pointer hover:text-white transition-colors">
-          <span className="material-symbols-outlined">library_music</span>
-          <span className="text-[10px] font-bold uppercase">Library</span>
-        </button>
-        <button className="flex flex-col items-center gap-1 text-slate-400 cursor-pointer hover:text-white transition-colors">
-          <span className="material-symbols-outlined">trending_up</span>
-          <span className="text-[10px] font-bold uppercase">Trends</span>
-        </button>
-        <button className="flex flex-col items-center gap-1 text-slate-400 cursor-pointer hover:text-white transition-colors">
-          <span className="material-symbols-outlined">person</span>
-          <span className="text-[10px] font-bold uppercase">Profile</span>
-        </button>
+      <nav className="fixed bottom-0 left-0 right-0 glassmorphism border-t border-white/10 z-50">
+        <div className="max-w-md mx-auto px-6 sm:px-8 py-3 flex justify-between items-center">
+          <button className="flex flex-col items-center gap-1 text-primary cursor-pointer hover:text-primary transition-colors p-2">
+            <span className="material-symbols-outlined fill-1">explore</span>
+            <span className="text-[10px] font-bold uppercase">Discover</span>
+          </button>
+          <button className="flex flex-col items-center gap-1 text-slate-400 cursor-pointer hover:text-white transition-colors p-2">
+            <span className="material-symbols-outlined">library_music</span>
+            <span className="text-[10px] font-bold uppercase">Library</span>
+          </button>
+          <button className="flex flex-col items-center gap-1 text-slate-400 cursor-pointer hover:text-white transition-colors p-2">
+            <span className="material-symbols-outlined">trending_up</span>
+            <span className="text-[10px] font-bold uppercase">Trends</span>
+          </button>
+          <button className="flex flex-col items-center gap-1 text-slate-400 cursor-pointer hover:text-white transition-colors p-2">
+            <span className="material-symbols-outlined">person</span>
+            <span className="text-[10px] font-bold uppercase">Profile</span>
+          </button>
+        </div>
       </nav>
     </div>
   );
